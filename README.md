@@ -20,6 +20,8 @@ Grab the latest build from **[Releases](https://github.com/OctopusRage/ro-loot-l
 | Windows | `LootLedger-windows.exe`      | double-click (SmartScreen: *More info → Run anyway*)    |
 | Linux   | `LootLedger-linux-x86_64`     | `chmod +x LootLedger-linux-x86_64 && ./LootLedger-linux-x86_64` |
 
+On Linux the first start also adds **Loot Ledger** (with its icon) to your app menu.
+
 **First start** downloads the item icons once (about 6,000 tiny images from Divine Pride, 1-3 minutes).
 
 Your data (prices, runs, labels, settings) is kept in:

@@ -4,7 +4,7 @@ import sys
 a = Analysis(
     ['gui.py'],
     datas=[('db/items.json', 'db'), ('db/digits.json', 'db'), ('db/slot_bg.npy', 'db'),
-           ('assets/icon.png', 'assets')],
+           ('assets/icon.png', 'assets'), ('assets/icon-512.png', 'assets')],
     excludes=['tkinter', 'yaml', 'matplotlib', 'scipy', 'pandas', 'PyQt6.QtWebEngineCore',
               'PyQt6.QtQml', 'PyQt6.QtQuick', 'PyQt6.QtMultimedia', 'PyQt6.QtPdf', 'PyQt6.Qt3DCore'],
 )

@@ -6,7 +6,7 @@ Optional: drop "before farming" shots on the right box to count only what you ga
 New icons show up under "Label new items": type the name, press Enter, done forever.
 Per item: sell to NPC (+Overcharge) or VEND at your price (saved to my_prices.json).
 """
-import hashlib, json, re, sys, time
+import hashlib, json, os, re, subprocess, sys, time
 from pathlib import Path
 
 import numpy as np
@@ -919,6 +919,38 @@ class PasteFilter(QObject):
         return False
 
 
+def install_linux_launcher():
+    """Packaged Linux app: add an app-menu entry + icon for this user (updated if the file moved)."""
+    if not (rc.FROZEN and sys.platform.startswith('linux')): return
+    from PIL import Image
+    share = Path(os.environ.get('XDG_DATA_HOME', Path.home() / '.local' / 'share'))
+    exe = os.path.realpath(sys.executable)
+    desktop = share / 'applications' / 'loot-ledger.desktop'
+    entry = (f'[Desktop Entry]\nType=Application\nName={APP_NAME}\n'
+             'GenericName=Ragnarok Online loot & profit tracker\n'
+             'Comment=Screenshot your inventory, see what your farming run is worth\n'
+             f'Exec="{exe}" %F\nIcon=loot-ledger\nTerminal=false\nCategories=Game;Utility;\n'
+             'StartupWMClass=loot-ledger\nKeywords=ragnarok;ro;loot;profit;vending;zeny;\n'
+             'MimeType=image/png;image/jpeg;image/bmp;\nActions=prices;history;\n\n'
+             f'[Desktop Action prices]\nName=My prices\nExec="{exe}" --prices\n\n'
+             f'[Desktop Action history]\nName=Run history\nExec="{exe}" --history\n')
+    try:
+        if desktop.exists() and desktop.read_text(encoding='utf-8') == entry: return
+        src = Image.open(rc.RES / 'assets' / 'icon-512.png')
+        for size in (16, 24, 32, 48, 64, 128, 256, 512):
+            d = share / 'icons' / 'hicolor' / f'{size}x{size}' / 'apps'
+            d.mkdir(parents=True, exist_ok=True)
+            src.resize((size, size), Image.LANCZOS).save(d / 'loot-ledger.png')
+        desktop.parent.mkdir(parents=True, exist_ok=True)
+        desktop.write_text(entry, encoding='utf-8')
+        for cmd in (['update-desktop-database', str(desktop.parent)],
+                    ['gtk-update-icon-cache', '-q', '-t', str(share / 'icons' / 'hicolor')]):
+            try: subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+            except (OSError, subprocess.SubprocessError): pass
+    except OSError as ex:
+        print('could not add the app-menu entry:', ex, file=sys.stderr)
+
+
 def main():
     if '--scan' in sys.argv:      # no window: print what a screenshot contains (for checking a build)
         db, icons = rc.ItemDB(), rc.IconStore()
@@ -932,7 +964,8 @@ def main():
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     app.setDesktopFileName('loot-ledger')
-    icon = rc.RES / 'assets' / 'icon.png'
+    install_linux_launcher()
+    icon = rc.RES / 'assets' / 'icon-512.png'
     if icon.exists(): app.setWindowIcon(QIcon(str(icon)))
     w = Window([p for p in sys.argv[1:] if Path(p).is_file()])
     pf = PasteFilter(w); app.installEventFilter(pf)
