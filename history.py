@@ -266,6 +266,7 @@ class HistoryWindow(QWidget):
             self.show_compare(a, b)
         else:
             self.detail.setRowCount(0); self.detail.setColumnCount(0)
+            self._last_layout = None          # columns are gone: rebuild them on the next selection
             self.summary.setText('<span style="color:#6b7280">Select one run, or two runs to compare.</span>'
                                  if not sel else '<span style="color:#6b7280">Select only two runs to compare.</span>')
 
