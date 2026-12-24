@@ -53,10 +53,13 @@ from PyQt6.QtWidgets import QLineEdit, QStyledItemDelegate
 class PriceDelegate(QStyledItemDelegate):
     """Price cell editor: digits only; starts empty when there is no price yet (shows '← type')."""
 
+    def __init__(self, parent=None, placeholder='zeny, numbers only'):
+        super().__init__(parent); self.placeholder = placeholder
+
     def createEditor(self, parent, option, index):
         ed = QLineEdit(parent)
         ed.setValidator(QRegularExpressionValidator(QRegularExpression(r'\d{0,10}'), ed))
-        ed.setPlaceholderText('zeny, numbers only')
+        ed.setPlaceholderText(self.placeholder)
         ed.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         return ed
 

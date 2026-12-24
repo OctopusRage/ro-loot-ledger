@@ -36,6 +36,11 @@ BUTTON_CSS = ('QPushButton#mode { padding: 3px 10px; font-weight: bold; border-r
               'QPushButton#ign:hover { border-color: #ef4444; color: #ef4444; }')
 
 
+def view_of(e):
+    """Picture of a slot for the UI: icon plus the whole number (older scans: the matching crop)."""
+    return e.get('view', e['crop'][0])
+
+
 def pixmap(crop, scale=2):
     c = np.ascontiguousarray(crop.astype(np.uint8))
     h, w, _ = c.shape
@@ -163,6 +168,8 @@ class Window(QWidget):
         self.db, self.icons = rc.ItemDB(), rc.IconStore()
         self.digits = rc.load_digits()
         self.manual = {}      # (path, cx, cy) -> {'qty': str} / {'id': int}
+        self.qty_fix = {}     # item id -> quantity you typed in the Qty column (this run only)
+        self._new_paths = set()
         self._pending, self._worker = set(), None
         self.scans = {}       # path -> list of entries (None = no grid)
         self.hashes = {}      # drop box -> pixel hashes, to skip the same screenshot twice
@@ -191,7 +198,7 @@ class Window(QWidget):
                       'Sell to: click NPC / VEND per item.\n'
                       '  NPC  = NPC price + Overcharge\n'
                       '  VEND = your vending price, no OC\n'
-                      'Double-click a price to type it\n(numbers only; 0 = reset).\n'
+                      'Double-click a price or Qty to type it\n(numbers only; 0 = reset).\n'
                       'Choices are remembered.\n\n'
                       'Ignore = leave out of totals\n(your own gear). Right-click\na row for more.\n\n'
                       'Ctrl+V pastes a screenshot.\nNPC prices: rAthena pre-renewal.')
@@ -223,6 +230,8 @@ class Window(QWidget):
         self.table.itemChanged.connect(self.price_typed)
         self.price_delegate = PriceDelegate(self.table)
         self.table.setItemDelegateForColumn(5, self.price_delegate)
+        self.qty_delegate = PriceDelegate(self.table, 'quantity, numbers only')
+        self.table.setItemDelegateForColumn(3, self.qty_delegate)
         self._rendering = False
         self.table.cellDoubleClicked.connect(self.cell_clicked)
         self.row_slots = []
@@ -268,6 +277,7 @@ class Window(QWidget):
                 continue
             self.hashes.setdefault(id(box), set()).add(h); new.append(f)
         box.files += new
+        self._new_paths.update(new)
         box.refresh(False)
         self.rescan(new)
         if dup: self.status.setText(f'Skipped {dup} screenshot(s) already added.')
@@ -287,6 +297,7 @@ class Window(QWidget):
     def clear(self):
         for b in (self.after_box, self.before_box): b.files = []; b.refresh(False)
         self.scans.clear(); self.manual.clear(); self.hashes.clear(); self._pending.clear()
+        self.qty_fix.clear(); self._new_paths.clear()
         self.status.setText(''); self.render()
 
     # ── scanning ──
@@ -312,6 +323,10 @@ class Window(QWidget):
     def _scan_done(self, results):
         live = set(self.after_box.files + self.before_box.files)
         self.scans.update({p: r for p, r in results.items() if p in live})   # ignore files cleared meanwhile
+        for p in set(results) & self._new_paths:    # more of an item came in: its typed quantity is stale
+            self._new_paths.discard(p)
+            for e in results[p] or []:
+                for i in e['ids'][:1]: self.qty_fix.pop(i, None)
         if self.status.text().startswith('Scanning'): self.status.setText('')
         self._layout_key = None                # icons may have changed: rebuild rows
         self.render()
@@ -335,6 +350,9 @@ class Window(QWidget):
     def render(self):
         after, before = self.totals(self.after_box.files), self.totals(self.before_box.files)
         gained = {i: q - before.get(i, 0) for i, q in after.items() if q - before.get(i, 0) > 0}
+        self._read_qty = dict(gained)
+        for i, q in self.qty_fix.items():
+            if i in after: gained[i] = q
         show_ign = self.show_ignored.isChecked()
         n_ignored = sum(1 for i in gained if self.db.ignored(i))
         if not show_ign: gained = {i: q for i, q in gained.items() if not self.db.ignored(i)}
@@ -412,7 +430,7 @@ class Window(QWidget):
         if it is None:
             it = QTableWidgetItem()
             if c >= 3: it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            if c != 5: it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
+            if c not in (3, 5): it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
             self.table.setItem(r, c, it)
         return it
 
@@ -425,7 +443,7 @@ class Window(QWidget):
         bold = QFont(self.table.font()); bold.setBold(True)
         plain = QFont(self.table.font())
         if rebuild and e:
-            self.cell(r, 0, rebuild).setData(Qt.ItemDataRole.DecorationRole, pixmap(e['crop'][0]))
+            self.cell(r, 0, rebuild).setData(Qt.ItemDataRole.DecorationRole, pixmap(view_of(e)))
         name = self.cell(r, 1, rebuild)
         name.setText(f'{self.db.name(iid)}  #{iid}' + ('   (ignored)' if ign else ''))
         name.setForeground(grey if ign else normal)
@@ -436,7 +454,13 @@ class Window(QWidget):
         else: how, color = 'auto', '#6b7280'
         m = self.cell(r, 2, rebuild); m.setText(how); m.setForeground(QColor(color))
         m.setToolTip('Same icon as: ' + ', '.join(self.db.name(i) for i in alts[:15]) if alts else '')
-        qty = self.cell(r, 3, rebuild); qty.setText(f'{q:,}'); qty.setForeground(normal)
+        qty = self.cell(r, 3, rebuild); qty.setText(f'{q:,}')
+        if iid in self.qty_fix:
+            qty.setForeground(QColor('#0ea5e9')); qty.setFont(bold)
+            qty.setToolTip(f'You typed this. Read from the screenshot: {self._read_qty.get(iid, 0):,}. 0 = use that again.')
+        else:
+            qty.setForeground(normal); qty.setFont(plain)
+            qty.setToolTip('Wrong? Double-click to type the real number.')
         pr = self.cell(r, 5, rebuild)
         npc_db = self.db.items[iid]['sell']
         if has_vend:
@@ -479,7 +503,7 @@ class Window(QWidget):
     def cell_clicked(self, row, col):
         if row >= len(self.row_slots): return
         iid, sl = self.row_slots[row]
-        if col in (4, 5): return                 # toggle button / inline price editor
+        if col in (3, 4, 5): return              # qty editor / toggle button / inline price editor
         if sl: self.change_item(iid, sl)
 
     def set_mode(self, iid, vend):
@@ -501,21 +525,28 @@ class Window(QWidget):
         menu = QMenu(self)
         menu.addAction('Change item…', lambda: sl and self.change_item(iid, sl))
         menu.addAction('Set price…', lambda: self.edit_price_row(iid))
+        menu.addAction('Set quantity…', lambda: self.edit_price_row(iid, 3))
         menu.addAction('Sell to NPC' if self.db.mode(iid) == 'vend' else 'Vend it', lambda: self.set_mode(iid, self.db.mode(iid) != 'vend'))
         menu.addSeparator()
         menu.addAction(('Unignore ' if self.db.ignored(iid) else 'Ignore ') + self.db.name(iid), lambda: self.toggle_ignore(iid))
         menu.exec(self.table.viewport().mapToGlobal(pos))
 
-    def edit_price_row(self, iid):
+    def edit_price_row(self, iid, col=5):
         r = next((r for r, (i, _) in enumerate(self.row_slots) if i == iid), None)
         if r is None: return
-        self.table.setCurrentCell(r, 5)
-        self.table.editItem(self.table.item(r, 5))
+        self.table.setCurrentCell(r, col)
+        self.table.editItem(self.table.item(r, col))
 
     def price_typed(self, item):
-        if self._rendering or item.column() != 5 or item.row() >= len(self.row_slots): return
+        if self._rendering or item.row() >= len(self.row_slots): return
         iid = self.row_slots[item.row()][0]
         text = item.text().strip()
+        if item.column() == 3:
+            n = int(text.replace(',', '')) if text.replace(',', '').isdigit() else None
+            if n: self.qty_fix[iid] = n
+            elif n == 0: self.qty_fix.pop(iid, None)
+            QTimer.singleShot(0, self.render); return
+        if item.column() != 5: return
         if text.endswith('← type'): return
         if not text and self.db.mode(iid) == 'vend' and not self.db.vend_price(iid):
             QTimer.singleShot(0, self.render); return
@@ -587,14 +618,14 @@ class Window(QWidget):
                 groups.append([(k, e)])
         n = 0
         for g in groups:
-            self.add_card(g[0][1]['crop'][0], 'Not recognised' + (f' ({len(g)} slots)' if len(g) > 1 else '')
+            self.add_card(view_of(g[0][1]), 'Not recognised' + (f' ({len(g)} slots)' if len(g) > 1 else '')
                           + ' — server custom item?', ItemInput(self, lambda iid, g=g: self.label(g, iid)))
             n += 1
         for k, e, iid, qty in self.entries(files):
             if iid and not qty.isdigit():
                 box = QLineEdit(); box.setPlaceholderText('real quantity, Enter')
                 box.returnPressed.connect(lambda k=k, e=e, b=box: self.set_qty(k, e, b.text().strip()))
-                self.add_card(e['crop'][0], f'{self.db.name(iid)}: number unreadable ({qty})', box); n += 1
+                self.add_card(view_of(e), f'{self.db.name(iid)}: number unreadable ({qty})', box); n += 1
         self.todo_title.setText(f'<b>Needs you</b> ({n})' if n else '<b>Needs you</b> — nothing ✓')
 
     def add_card(self, crop, text, widget):
@@ -629,7 +660,7 @@ class ChangeDialog(QDialog):
         self.result_id = current
         lay = QVBoxLayout(self)
         top = QHBoxLayout()
-        pic = QLabel(); pic.setPixmap(pixmap(entry['crop'][0], 3)); top.addWidget(pic)
+        pic = QLabel(); pic.setPixmap(pixmap(view_of(entry), 3)); top.addWidget(pic)
         top.addWidget(QLabel(f'Now: <b>{win.db.name(current)}</b> #{current}<br>'
                              f'<span style="color:#6b7280">{"your label" if learned else "automatic match"}</span>'))
         top.addStretch(); lay.addLayout(top)

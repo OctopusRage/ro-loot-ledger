@@ -184,8 +184,9 @@ def digit_templates(digits):
 def unkey_real(bms):
     return any(key(m) not in GUESSED for m in bms)
 
-def read_qty_lossy(a, cx, cy, tmpl):
+def read_qty_lossy(a, cx, cy, tmpl, care=None):
     """JPG: slide digit shapes (black glyph + white outline) along the number row, left to right.
+    care: pixels to look at (the next slot's icon can cover the end of a long number).
     Returns (qty string, mask of the number's pixels)."""
     Y = (a[..., 0] * 0.299 + a[..., 1] * 0.587 + a[..., 2] * 0.114)
     mask = np.zeros(a.shape[:2], bool)
@@ -206,7 +207,13 @@ def read_qty_lossy(a, cx, cy, tmpl):
                 for yy in (top - 1, top, top + 1):
                     if yy + h > a.shape[0] or xx + w > a.shape[1]: continue
                     patch = Y[yy:yy + h, xx:xx + w]
-                    cost = (patch[g].mean() / 255) + (1 - patch[ring].mean() / 255)
+                    if care is None:
+                        cost = (patch[g].mean() / 255) + (1 - patch[ring].mean() / 255)
+                    else:
+                        c = care[yy:yy + h, xx:xx + w]
+                        gc, rc_ = g & c, ring & c
+                        if gc.sum() < 0.4 * g.sum() or rc_.sum() < 0.4 * ring.sum(): continue
+                        cost = (patch[gc].mean() / 255) + (1 - patch[rc_].mean() / 255)
                     cands.append((cost, -g.sum(), d, xx, yy, g, ring))
         good = [c for c in cands if c[0] <= 0.55]
         if not good: break
@@ -386,6 +393,12 @@ class RefIcons:
         score = np.clip(1 - mae / 40, 0, 1)
         order = np.argsort(-score)[:40]
         return [(float(score[i]), int(self.ids[cand[i]])) for i in order]
+
+    def alpha_of(self, iid):
+        idx = getattr(self, '_index', None)
+        if idx is None: idx = self._index = {int(i): n for n, i in enumerate(self.ids)}
+        n = idx.get(iid)
+        return None if n is None else self.alpha[n]
 
     def match(self, a, cx, cy, digit_mask):
         """[(score, id), ...] best first; items sharing the exact same icon tie."""
@@ -568,9 +581,31 @@ def scan(path, icons, digits):
                     # same icon used by several items: classic (lowest) item ID first
                     ids = sorted(i for sc, i in cands if sc >= best - T['tie'])
                     score, source = best, 'auto'
-            out.append({'cx': cx, 'cy': cy, 'qty': qty, 'glyphs': glyphs, 'crop': (c, f, m),
+            view = a[cy - 17:cy + 11, max(cx - 16, 0):cx + 22].copy()   # for display: the whole number
+            out.append({'cx': cx, 'cy': cy, 'qty': qty, 'glyphs': glyphs, 'crop': (c, f, m), 'view': view,
                         'ids': ids, 'source': source, 'score': score})
+    fix_covered_numbers(a, out, digits, ref)
     return out
+
+def fix_covered_numbers(a, out, digits, ref):
+    """Slots are drawn left to right, so the next slot's icon is painted over the end of a long number
+    (e.g. the 0 of 520). Read those again, ignoring the pixels that icon covers."""
+    if not ref.ok: return
+    tmpl = None
+    at = {(e['cx'], e['cy']): e for e in out}
+    for e in out:
+        known = e['qty'].split('?')[0]
+        if len(known) < 2: continue                     # only a 3rd digit reaches the next icon
+        if '?' not in e['qty'] and not T['lossy']: continue   # PNG: a clean read is exact
+        nb = at.get((e['cx'] + PITCH, e['cy']))
+        alpha = ref.alpha_of(nb['ids'][0]) if nb and nb['ids'] else None
+        if alpha is None: continue
+        x0, y0 = nb['cx'] + ICON_OFS[0], nb['cy'] + ICON_OFS[1]
+        care = np.ones(a.shape[:2], bool)
+        care[y0:y0 + 24, x0:x0 + 24] = ~alpha
+        tmpl = tmpl or digit_templates(digits)
+        q, _ = read_qty_lossy(a, e['cx'], e['cy'], tmpl, care)
+        if q.startswith(known) and len(q) >= len(e['qty']): e['qty'] = q
 
 def refine_offset(a, cells, ref, B, Wd, sample=5):
     """The grid can be a few px off on noisy images: try shifts of -3..3 px and keep the one where
