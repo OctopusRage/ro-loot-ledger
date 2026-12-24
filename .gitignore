@@ -10,7 +10,6 @@ unknown.png
 
 # downloaded / generated
 db/item_icons/
-db/icons.npz
 db/item_db_*.yml
 
 # build

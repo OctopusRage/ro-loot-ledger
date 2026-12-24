@@ -4,7 +4,7 @@ Loot & profit tracker for **Ragnarok Online**. Paste or drop a screenshot of you
 stack size is recognised automatically, priced (NPC sell + Overcharge, or your own vending price), and totalled.
 Save each farming run and compare it with your past runs.
 
-Works offline after the first start. No AI, no accounts: plain pixel matching against the official item icons.
+Works fully offline, nothing to install. No AI, no accounts: plain pixel matching against the official item icons.
 
 **[⬇ Download (Windows .exe / Linux)](https://github.com/OctopusRage/ro-loot-ledger/releases/latest)** ·
 **[▶ Watch the 40-second demo](https://github.com/OctopusRage/ro-loot-ledger/releases/latest/download/loot-ledger-demo.mp4)**
@@ -17,8 +17,7 @@ Works offline after the first start. No AI, no accounts: plain pixel matching ag
    [Releases](https://github.com/OctopusRage/ro-loot-ledger/releases/latest).
 2. Run it. If Windows shows *"Windows protected your PC"*, click **More info → Run anyway**
    (the exe just isn't code-signed).
-3. The first start downloads the item icons once (internet needed, 1-3 minutes). After that it works offline.
-4. Open your inventory in game, take a screenshot, then **drag it in** or press **Ctrl+V**.
+3. Open your inventory in game, take a screenshot, then **drag it in** or press **Ctrl+V**.
 
 ## Download & run
 
@@ -30,8 +29,6 @@ Grab the latest build from **[Releases](https://github.com/OctopusRage/ro-loot-l
 | Linux   | `LootLedger-linux-x86_64`     | `chmod +x LootLedger-linux-x86_64 && ./LootLedger-linux-x86_64` |
 
 On Linux the first start also adds **Loot Ledger** (with its icon) to your app menu.
-
-**First start** downloads the item icons once (about 6,000 tiny images from Divine Pride, 1-3 minutes).
 
 Your data (prices, runs, labels, settings) is kept in:
 - Windows: `%APPDATA%\LootLedger`
@@ -83,7 +80,7 @@ From source, your data is kept next to the code (set `LOOT_LEDGER_HOME` to use a
 ### Maintenance
 - Item DB: download `db/pre-re/item_db_{usable,etc,equip}.yml` from rathena/rathena into `db/`, then
   `python tools/build_db.py [path/to/System/itemInfo.lub]` (client file optional: adds the client's item names).
-- Icons: `python tools/fetch_icons.py` (only fetches what's missing).
+- Icons: `python tools/fetch_icons.py` (only fetches what's missing), then commit `db/icons.npz`: it ships inside the app.
 - App icon: `python tools/make_icon.py`.
 
 ### Build
@@ -96,5 +93,5 @@ git tag v1.0.0 && git push --tags
 
 ## Credits
 - Item data: [rAthena](https://github.com/rathena/rathena) (GPL-3.0) — so this project is GPL-3.0 too.
-- Item icons: downloaded at first start from [Divine Pride](https://www.divine-pride.net); © Gravity Co.
+- Item icons: from [Divine Pride](https://www.divine-pride.net); © Gravity Co.
 - Ragnarok Online is a trademark of Gravity Co., Ltd. This is an unofficial fan tool.

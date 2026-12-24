@@ -295,7 +295,11 @@ class IconStore:
         self.cache.append((c, f, m, iid))
         ICON_FILE.write_text(encoding='utf-8', data=json.dumps(self.meta, indent=0))
 
-REF_FILE = DATA / 'db' / 'icons.npz'                     # downloaded once (iconfetch.py)
+REF_FILE = DATA / 'db' / 'icons.npz'                     # a fresher download (iconfetch.py) wins
+REF_BUNDLED = RES / 'db' / 'icons.npz'                   # shipped with the app
+
+def ref_path():
+    return REF_FILE if REF_FILE.exists() else REF_BUNDLED
 SLOT_BG = np.load(RES / 'db' / 'slot_bg.npy').astype(np.int16)   # an empty slot, 24x24 at ICON_OFS
 ICON_OFS = (-13, -16)      # where the 24x24 item sprite sits relative to the slot centre
 AUTO_MIN = 0.80            # reference-icon score needed to auto-identify
@@ -308,9 +312,9 @@ class RefIcons:
     KEEP = 200
 
     def __init__(self):
-        self.ok = REF_FILE.exists()
+        self.ok = ref_path().exists()
         if not self.ok: return
-        z = np.load(REF_FILE)
+        z = np.load(ref_path())
         self.ids, self.rgb, self.alpha = z['ids'], z['rgb'].astype(np.int16), z['alpha']
         ys, xs = self.SAMPLE
         self.s_rgb = np.ascontiguousarray(self.rgb[:, ys, xs])

@@ -975,7 +975,7 @@ def main():
         w.open_history()
     else:
         w.show()
-    if not rc.REF_FILE.exists():
+    if not rc.ref_path().exists():
         QTimer.singleShot(300, lambda: first_run_icons(w))
     sys.exit(app.exec())
 
