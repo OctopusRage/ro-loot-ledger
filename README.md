@@ -11,6 +11,28 @@ Works offline after the first start. No AI, no accounts: plain pixel matching ag
 
 <p align="center"><img src="assets/icon-512.png" width="128" alt="Loot Ledger icon"></p>
 
+## Quick start (no install needed)
+
+1. Download **`LootLedger-windows.exe`** (or `LootLedger-linux-x86_64`) from
+   [Releases](https://github.com/OctopusRage/ro-loot-ledger/releases/latest).
+2. Run it. If Windows shows *"Windows protected your PC"*, click **More info → Run anyway**
+   (the exe just isn't code-signed).
+3. The first start downloads the item icons once (internet needed, 1-3 minutes). After that it works offline.
+4. Open your inventory in game, take a screenshot, then **drag it in** or press **Ctrl+V**.
+
+<details>
+<summary><b>🇮🇩 Bahasa Indonesia</b></summary>
+
+1. **Gak perlu install.** Download **`LootLedger-windows.exe`** (atau `LootLedger-linux-x86_64`) dari
+   [Releases](https://github.com/OctopusRage/ro-loot-ledger/releases/latest).
+2. Langsung run. Kalau muncul *"Windows protected your PC"*, klik **More info → Run anyway**
+   (exe-nya cuma belum di-sign, aman).
+3. Pertama kali buka, app download icon item dulu (butuh internet, 1-3 menit, sekali doang). Habis itu bisa offline.
+4. Buka inventory di game, screenshot, terus **drag ke app** atau **Ctrl+V**.
+5. Harga vending sendiri: double-click kolom harga, atau buka **My prices**. Simpan hasil farming pakai **Save run**.
+
+</details>
+
 ## Download & run
 
 Grab the latest build from **[Releases](https://github.com/OctopusRage/ro-loot-ledger/releases/latest)**:
