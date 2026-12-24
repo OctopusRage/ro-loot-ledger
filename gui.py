@@ -161,7 +161,7 @@ class Window(QWidget):
         self.setWindowTitle(APP_NAME)
         self.resize(1100, 720)
         self.db, self.icons = rc.ItemDB(), rc.IconStore()
-        self.digits = json.loads(rc.DIGIT_FILE.read_text(encoding='utf-8')) if rc.DIGIT_FILE.exists() else {}
+        self.digits = rc.load_digits()
         self.manual = {}      # (path, cx, cy) -> {'qty': str} / {'id': int}
         self._pending, self._worker = set(), None
         self.scans = {}       # path -> list of entries (None = no grid)
@@ -954,7 +954,7 @@ def install_linux_launcher():
 def main():
     if '--scan' in sys.argv:      # no window: print what a screenshot contains (for checking a build)
         db, icons = rc.ItemDB(), rc.IconStore()
-        digits = json.loads(rc.DIGIT_FILE.read_text(encoding='utf-8'))
+        digits = rc.load_digits()
         for p in [a for a in sys.argv[1:] if not a.startswith('--')]:
             es = rc.scan(p, icons, digits)
             print(p, 'no inventory found' if es is None else '')

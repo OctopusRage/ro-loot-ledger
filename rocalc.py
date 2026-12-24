@@ -35,9 +35,17 @@ DB_FILE = RES / 'db' / 'items.json'
 ICON_DIR = DATA / 'icons'
 ICON_FILE = ICON_DIR / 'icons.json'
 DIGIT_FILE = DATA / 'db' / 'digits.json'                  # learned digits (seeded from the bundled copy)
-if not DIGIT_FILE.exists():
-    DIGIT_FILE.parent.mkdir(parents=True, exist_ok=True)
-    DIGIT_FILE.write_bytes((RES / 'db' / 'digits.json').read_bytes())
+
+def load_digits():
+    """Digits the user taught, plus every bundled shape they don't have yet (new app versions add some)."""
+    mine = json.loads(DIGIT_FILE.read_text(encoding='utf-8')) if DIGIT_FILE.exists() else {}
+    out = json.loads((RES / 'db' / 'digits.json').read_text(encoding='utf-8'))
+    out.update({k: v for k, v in WIN_GUESS.items() if k not in out})
+    out.update(mine)
+    if out != mine:
+        DIGIT_FILE.parent.mkdir(parents=True, exist_ok=True)
+        DIGIT_FILE.write_text(encoding='utf-8', data=json.dumps(out, indent=0))
+    return out
 OVERRIDE_FILE = DATA / 'prices_override.json'   # old format, read once
 PRICES_FILE = DATA / 'my_prices.json'
 
@@ -163,13 +171,18 @@ def digit_glyphs(a, cx, cy, black, white):
 
 def digit_templates(digits):
     """One clean bitmap per digit (from the learned digit list), for noisy screenshots."""
-    best = {}
+    best = {}                       # (digit, height) -> bitmap; 9px = Wine font, 8px = Windows font
     for k, d in sorted(digits.items(), key=lambda kv: kv[0] in GUESSED):   # real shapes first
-        if k in GUESSED and d in best: continue
         bm = unkey(k)
-        if bm.shape[0] != 9: continue
-        if d not in best or abs(bm.shape[1] - 5) < abs(best[d].shape[1] - 5): best[d] = bm
-    return best
+        if bm.shape[0] not in (8, 9): continue
+        b = best.setdefault((d, bm.shape[0]), [])
+        if k in GUESSED and b and unkey_real(b): continue
+        b.append(bm)
+    return [(d, bm) for (d, h), bms in best.items()
+            for bm in ([min(bms, key=lambda m: abs(m.shape[1] - 5))] if unkey_real(bms) else bms)]
+
+def unkey_real(bms):
+    return any(key(m) not in GUESSED for m in bms)
 
 def read_qty_lossy(a, cx, cy, tmpl):
     """JPG: slide digit shapes (black glyph + white outline) along the number row, left to right.
@@ -177,17 +190,17 @@ def read_qty_lossy(a, cx, cy, tmpl):
     Y = (a[..., 0] * 0.299 + a[..., 1] * 0.587 + a[..., 2] * 0.114)
     mask = np.zeros(a.shape[:2], bool)
     shapes = {}
-    for d, bm in tmpl.items():
+    for i, (d, bm) in enumerate(tmpl):
         ring = np.zeros((bm.shape[0] + 2, bm.shape[1] + 2), bool)
         g = np.pad(bm, 1)
         for dy in (-1, 0, 1):
             for dx in (-1, 0, 1):
                 if abs(dy) + abs(dx) == 1: ring |= np.roll(np.roll(g, dy, 0), dx, 1)
-        shapes[d] = (g, ring & ~g)
+        shapes[i] = (d, g, ring & ~g)
     out, x, top = '', cx + 1, cy + 1        # glyph box starts 1px left/up of the digit (outline)
     for pos in range(6):
         cands = []
-        for d, (g, ring) in shapes.items():
+        for d, g, ring in shapes.values():
             h, w = g.shape
             for xx in range(x - (2 if pos == 0 else 0), x + (6 if pos == 0 else 2)):
                 for yy in (top - 1, top, top + 1):
@@ -195,9 +208,12 @@ def read_qty_lossy(a, cx, cy, tmpl):
                     patch = Y[yy:yy + h, xx:xx + w]
                     cost = (patch[g].mean() / 255) + (1 - patch[ring].mean() / 255)
                     cands.append((cost, -g.sum(), d, xx, yy, g, ring))
-        if not cands: break
-        cost, _, d, xx, yy, g, ring = min(cands)
-        if cost > 0.55: break
+        good = [c for c in cands if c[0] <= 0.55]
+        if not good: break
+        if pos == 0:   # the number starts at the leftmost good fit (not the best fit: that may be the 2nd digit)
+            left = min(c[3] + c[5].shape[1] for c in good)
+            good = [c for c in good if c[3] < left - 1]
+        cost, _, d, xx, yy, g, ring = min(good)
         out += d
         h, w = g.shape
         mask[yy:yy + h, xx:xx + w] |= (g | ring)
@@ -212,17 +228,35 @@ def unkey(k):
 
 # 7 and 8 were drawn by hand (not seen in a real screenshot yet): trust them only on an exact match,
 # otherwise ask, so a real 7/8 gets learned instead of being misread.
+# Two fonts: Wine draws the numbers 9px tall, Windows 8px. The Windows 3, 5, 8 and 9 below are derived from
+# the 9px ones (Windows drops one repeated row) and are not seen in a real screenshot yet: exact match only.
+WIN_GUESS = {
+    '.###./#...#/....#/..##./....#/....#/#...#/.###.': '3',
+    '.###./#...#/....#/....#/..##./....#/#...#/.###.': '3',
+    '#####/#..../####./#...#/....#/....#/#...#/####.': '5',
+    '#####/#..../#..../####./#...#/....#/#...#/####.': '5',
+    '.###./#...#/#...#/.###./#...#/#...#/#...#/.###.': '8',
+    '.###./#...#/#...#/#...#/.###./#...#/#...#/.###.': '8',
+    '.###./#...#/#...#/#...#/.####/....#/#...#/.###.': '9',
+}
 GUESSED = {'#####/#...#/....#/...#./...#./..#../..#../..#../..#..',
-           '.###./#...#/#...#/#...#/.###./#...#/#...#/#...#/.###.'}
+           '.###./#...#/#...#/#...#/.###./#...#/#...#/#...#/.###.'} | set(WIN_GUESS)
 
 def read_digit(bm, digits, tol=5):
     """Nearest digit template (icon pixels can touch the number, so allow a few off)."""
     if key(bm) in digits: return digits[key(bm)]
+    # same height first; then 1 row taller (icon pixels touching the top). Never against the other font's size.
+    for extra in (0, 1):
+        ch = _nearest(bm[extra:], digits, tol)
+        if ch != '?': return ch
+    return '?'
+
+def _nearest(bm, digits, tol):
     best, ch = 99, '?'
     for k, d in digits.items():
         if k in GUESSED: continue
         t = unkey(k)
-        if abs(t.shape[0] - bm.shape[0]) > 1: continue
+        if t.shape[0] != bm.shape[0]: continue
         h, w = max(t.shape[0], bm.shape[0]), max(t.shape[1], bm.shape[1]) + 4
         for ox in range(-2, 3):
             A = np.zeros((h, w), bool); B = np.zeros((h, w), bool)
@@ -613,7 +647,7 @@ def main():
     args = ap.parse_args()
 
     db, icons = ItemDB(), IconStore()
-    digits = json.loads(DIGIT_FILE.read_text(encoding='utf-8')) if DIGIT_FILE.exists() else {}
+    digits = load_digits()
     learn = not args.no_learn and sys.stdin.isatty()
 
     def count(paths):
