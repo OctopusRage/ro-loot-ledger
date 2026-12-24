@@ -6,9 +6,14 @@ Save each farming run and compare it with your past runs.
 
 Works offline after the first start. No AI, no accounts: plain pixel matching against the official item icons.
 
+**[⬇ Download (Windows .exe / Linux)](https://github.com/OctopusRage/ro-loot-ledger/releases/latest)** ·
+**[▶ Watch the 40-second demo](https://github.com/OctopusRage/ro-loot-ledger/releases/latest/download/loot-ledger-demo.mp4)**
+
+<p align="center"><img src="assets/icon-512.png" width="128" alt="Loot Ledger icon"></p>
+
 ## Download & run
 
-Grab the latest build from **Releases** (or the Actions tab):
+Grab the latest build from **[Releases](https://github.com/OctopusRage/ro-loot-ledger/releases/latest)**:
 
 | System  | File                          | Run                                                     |
 |---------|-------------------------------|---------------------------------------------------------|
