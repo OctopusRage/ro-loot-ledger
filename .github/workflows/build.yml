@@ -1,0 +1,57 @@
+name: build
+
+on:
+  push:
+    tags: ['v*']          # git tag v1.0.0 && git push --tags  -> builds + GitHub release
+  workflow_dispatch: {}   # or run it by hand from the Actions tab
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            artifact: LootLedger-windows.exe
+            built: dist/LootLedger.exe
+          - os: ubuntu-22.04          # older glibc = runs on more Linux distros
+            artifact: LootLedger-linux-x86_64
+            built: dist/LootLedger
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install
+        run: pip install -r requirements-dev.txt
+      - name: Self-test on sample screenshots
+        run: python tests/check_samples.py
+        env:
+          QT_QPA_PLATFORM: offscreen
+      - name: Build
+        run: pyinstaller --noconfirm loot-ledger.spec
+      - name: Rename
+        shell: bash
+        run: mv "${{ matrix.built }}" "dist/${{ matrix.artifact }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/${{ matrix.artifact }}
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: out/*
+          generate_release_notes: true

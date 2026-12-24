@@ -1,0 +1,3 @@
+-r requirements.txt
+pyyaml>=6        # tools/build_db.py only
+pyinstaller>=6.6 # packaging

@@ -1,0 +1,21 @@
+# your own data (lives here when running from source)
+my_prices.json
+prices_override.json
+settings.json
+runs/
+shots/
+icons/
+backups/
+unknown.png
+
+# downloaded / generated
+db/item_icons/
+db/icons.npz
+db/item_db_*.yml
+
+# build
+build/
+dist/
+__pycache__/
+*.pyc
+.venv/
