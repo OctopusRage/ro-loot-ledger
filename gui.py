@@ -10,8 +10,8 @@ import hashlib, json, os, re, subprocess, sys, time
 from pathlib import Path
 
 import numpy as np
-from PyQt6.QtCore import Qt, QStringListModel, QEvent, QObject, QTimer, QThread, pyqtSignal
-from PyQt6.QtGui import QImage, QPixmap, QKeySequence, QFont, QColor, QIcon
+from PyQt6.QtCore import Qt, QStringListModel, QEvent, QObject, QTimer, QThread, pyqtSignal, QRegularExpression
+from PyQt6.QtGui import QImage, QPixmap, QKeySequence, QFont, QColor, QIcon, QShortcut, QRegularExpressionValidator
 from PyQt6.QtWidgets import (
     QApplication, QWidget, QLabel, QVBoxLayout, QHBoxLayout, QGridLayout, QTableWidget,
     QTableWidgetItem, QHeaderView, QLineEdit, QCompleter, QPushButton, QScrollArea, QFrame,
@@ -190,6 +190,9 @@ class Window(QWidget):
         self.show_ignored.toggled.connect(lambda: self.render())
         self.prices_win = None
         paste_btn = QPushButton('Paste screenshot  (Ctrl+V)'); paste_btn.clicked.connect(self.paste)
+        add_btn = QPushButton('＋  Add item…  (not in a screenshot)'); add_btn.clicked.connect(self.open_add_item)
+        add_btn.setToolTip('Search by name or item ID and add loot by hand (Ctrl+N)')
+        QShortcut(QKeySequence('Ctrl+N'), self, self.open_add_item)
         self.settings = json.loads(SETTINGS.read_text(encoding='utf-8')) if SETTINGS.exists() else {}
         self.overcharge = QComboBox()
         self.overcharge.addItem('Off', 0)
@@ -205,12 +208,13 @@ class Window(QWidget):
                       'Double-click a price or Qty to type it\n(numbers only; 0 = reset).\n'
                       'Choices are remembered.\n\n'
                       'Ignore = leave out of totals\n(your own gear). Right-click\na row for more.\n\n'
+                      '+ Add item (Ctrl+N): loot that\nis not in a screenshot.\n\n'
                       'Ctrl+V pastes a screenshot.\nNPC prices: rAthena pre-renewal.')
         hint.setStyleSheet('color:#6b7280')
         self.status = QLabel(); self.status.setWordWrap(True); self.status.setStyleSheet('color:#b45309')
         left = QVBoxLayout()
         for w in (self.after_box, self.before_box): left.addWidget(w)
-        left.addWidget(paste_btn); left.addLayout(oc); left.addWidget(prices_btn); left.addWidget(self.show_ignored); left.addWidget(clear); left.addWidget(hint); left.addWidget(self.status); left.addStretch()
+        left.addWidget(paste_btn); left.addWidget(add_btn); left.addLayout(oc); left.addWidget(prices_btn); left.addWidget(self.show_ignored); left.addWidget(clear); left.addWidget(hint); left.addWidget(self.status); left.addStretch()
         leftw = QWidget(); leftw.setLayout(left); leftw.setFixedWidth(280)
 
         # ── middle: results ──
@@ -248,10 +252,6 @@ class Window(QWidget):
         self.history_win = None
         bottom = QHBoxLayout()
         bb = QVBoxLayout(); bb.addWidget(self.save_btn); bb.addWidget(hist_btn)
-        self.add_input = ItemInput(self, self.add_extra, '＋ Add an item yourself: name or item ID, Enter')
-        self.add_input.setMinimumWidth(300)
-        self.add_input.setToolTip('For loot that is not in your screenshots. Then type how many.')
-        bb.addWidget(self.add_input)
         bottom.addLayout(bb); bottom.addStretch(); bottom.addWidget(self.total)
         mid = QVBoxLayout(); mid.addWidget(self.table, 1); mid.addLayout(bottom, 0)
         midw = QWidget(); midw.setLayout(mid)
@@ -361,11 +361,14 @@ class Window(QWidget):
         i = self.settings.get('last_card')
         return i if i in self.db.items else None
 
-    def add_extra(self, iid):
-        self.extra[iid] = self.extra.get(iid, 0) + 1
-        self.add_input.clear()
+    def open_add_item(self):
+        AddItemDialog(self).exec()
+
+    def add_extra(self, iid, n=1):
+        self.extra[iid] = self.extra.get(iid, 0) + n
         self.render()
-        QTimer.singleShot(0, lambda: self.edit_price_row(iid, 3))     # type how many right away
+        r = next((r for r, (i, _) in enumerate(self.row_slots) if i == iid), None)
+        if r is not None: self.table.scrollToItem(self.table.item(r, 1)); self.table.selectRow(r)
 
     def set_card(self, keys, iid):
         if not self.is_card(iid): return
@@ -563,6 +566,8 @@ class Window(QWidget):
         if not idx.isValid() or idx.row() >= len(self.row_slots): return
         iid, sl = self.row_slots[idx.row()]
         menu = QMenu(self)
+        menu.addAction('＋ Add item…', self.open_add_item)
+        menu.addSeparator()
         menu.addAction('Change item…', lambda: sl and self.change_item(iid, sl))
         menu.addAction('Set price…', lambda: self.edit_price_row(iid))
         menu.addAction('Set quantity…', lambda: self.edit_price_row(iid, 3))
@@ -708,6 +713,84 @@ class Window(QWidget):
         else:
             self.manual.setdefault(k, {})['qty'] = q
             self.render()
+
+
+class AddItemDialog(QDialog):
+    """Add loot by hand: live search by name or ID, pick, set the amount, Add. Stays open for more."""
+
+    def __init__(self, win):
+        super().__init__(win)
+        self.win, self.db = win, win.db
+        self.setWindowTitle('Add item')
+        lay = QVBoxLayout(self)
+        lay.addWidget(QLabel('Loot that is not in your screenshots. Search by name or item ID:'))
+        self.search = QLineEdit(); self.search.setPlaceholderText('e.g.  elunium   or   985')
+        self.search.setClearButtonEnabled(True)
+        lay.addWidget(self.search)
+        self.list = QListWidget(); self.list.setIconSize(QPixmap(32, 32).size())
+        lay.addWidget(self.list, 1)
+        row = QHBoxLayout()
+        row.addWidget(QLabel('Amount'))
+        self.qty = QLineEdit('1'); self.qty.setFixedWidth(110)
+        self.qty.setValidator(QRegularExpressionValidator(QRegularExpression(r'[1-9]\d{0,8}'), self.qty))
+        row.addWidget(self.qty)
+        self.add_btn = QPushButton('Add'); self.add_btn.setDefault(True)
+        row.addWidget(self.add_btn); row.addStretch()
+        close = QPushButton('Done'); close.clicked.connect(self.accept); row.addWidget(close)
+        lay.addLayout(row)
+        self.note = QLabel(' '); self.note.setStyleSheet('color:#15803d'); lay.addWidget(self.note)
+        self.search.textChanged.connect(self.refresh)
+        self.search.returnPressed.connect(self.to_qty)
+        self.qty.returnPressed.connect(self.add)
+        self.add_btn.clicked.connect(self.add)
+        self.list.itemDoubleClicked.connect(lambda _: self.to_qty())
+        self.search.installEventFilter(self)
+        self.resize(520, 460)
+        self.refresh('')
+
+    def eventFilter(self, obj, ev):      # arrow keys in the search box move through the results
+        if obj is self.search and ev.type() == QEvent.Type.KeyPress and ev.key() in (Qt.Key.Key_Up, Qt.Key.Key_Down):
+            r = self.list.currentRow() + (1 if ev.key() == Qt.Key.Key_Down else -1)
+            self.list.setCurrentRow(max(0, min(r, self.list.count() - 1)))
+            return True
+        return super().eventFilter(obj, ev)
+
+    def find(self, q):
+        q = q.strip().lower()
+        if not q: return []
+        db = self.db
+        out = [int(q)] if q.isdigit() and int(q) in db.items else []
+        hits = [(not n.startswith(q), len(n), i) for n, i in db.names.items() if q in n]
+        out += [i for _, _, i in sorted(hits)]
+        if not out: out = db.search(q)
+        return list(dict.fromkeys(out))[:60]
+
+    def refresh(self, text):
+        self.list.clear()
+        ids = self.find(text)
+        for i in ids:
+            vend = self.db.mode(i) == 'vend' and self.db.vend_price(i)
+            price = f'{self.db.price(i):,} z' + (' (your vend price)' if vend else '')
+            it = QListWidgetItem(QIcon(item_icon(i, 32)), f'{self.db.name(i)}   #{i}   ·   {price}   ·   {self.db.items[i]["type"]}')
+            it.setData(Qt.ItemDataRole.UserRole, i)
+            self.list.addItem(it)
+        if ids: self.list.setCurrentRow(0)
+        elif text.strip():
+            it = QListWidgetItem('No item found'); it.setFlags(Qt.ItemFlag.NoItemFlags); self.list.addItem(it)
+        self.add_btn.setEnabled(bool(ids))
+
+    def to_qty(self):
+        if self.list.currentItem() and self.list.currentItem().data(Qt.ItemDataRole.UserRole):
+            self.qty.setFocus(); self.qty.selectAll()
+
+    def add(self):
+        it = self.list.currentItem()
+        iid = it.data(Qt.ItemDataRole.UserRole) if it else None
+        if not iid or not self.qty.text().isdigit(): return
+        n = int(self.qty.text())
+        self.win.add_extra(iid, n)
+        self.note.setText(f'Added {n:,} × {self.db.name(iid)}. Search for the next one, or Done.')
+        self.qty.setText('1'); self.search.clear(); self.search.setFocus()
 
 
 class ChangeDialog(QDialog):

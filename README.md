@@ -44,7 +44,8 @@ Your data (prices, runs, labels, settings) is kept in:
 - **Needs you**: icons with no match (server custom items) — type the name once; unreadable numbers — type once.
 - **Cards** all share one picture: each card slot asks which card it is. The card you named last is used automatically (Enter = yes), so farming one map is a single keypress.
 - **Fix a quantity**: double-click Qty (0 = back to what the screenshot says).
-- **Add an item yourself**: type a name or item ID in the box under Save run, Enter, then the amount.
+- **Add an item yourself**: **＋ Add item…** (or Ctrl+N): search by name or item ID, pick, set the amount, Add.
+  The window stays open for more. Change the amount later with a double-click on Qty (0 = remove).
 - **Sell to**: per item **NPC** (NPC price + Overcharge) or **VEND** (your vending price, no Overcharge).
   Double-click a price to type it (numbers only, 0 = reset).
 - **Ignore**: leave an item out of all totals (your own gear). Right-click a row for more.
