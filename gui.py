@@ -117,11 +117,11 @@ def save_image(img):
 class ItemInput(QLineEdit):
     """Line edit with item-name autocomplete; emits the chosen item id via callback."""
 
-    def __init__(self, win, on_pick, placeholder='type item name or ID, Enter'):
+    def __init__(self, win, on_pick, placeholder='type item name or ID, Enter', model=None, only=None):
         super().__init__()
-        self.win, self.on_pick = win, on_pick
+        self.win, self.on_pick, self.only = win, on_pick, only
         self.setPlaceholderText(placeholder)
-        comp = QCompleter(win.completer_model, self)
+        comp = QCompleter(model or win.completer_model, self)
         comp.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
         comp.setFilterMode(Qt.MatchFlag.MatchContains)
         comp.setMaxVisibleItems(12)
@@ -135,6 +135,7 @@ class ItemInput(QLineEdit):
             iid = int(m.group(1))
         else:
             hits = self.win.db.search(text) if text.strip() else []
+            if self.only: hits = [i for i in hits if self.only(i)]
             if len(hits) != 1:
                 self.completer().setCompletionPrefix(text)
                 self.completer().complete()
@@ -169,12 +170,15 @@ class Window(QWidget):
         self.digits = rc.load_digits()
         self.manual = {}      # (path, cx, cy) -> {'qty': str} / {'id': int}
         self.qty_fix = {}     # item id -> quantity you typed in the Qty column (this run only)
+        self.extra = {}       # item id -> quantity of items you added by hand (this run only)
         self._new_paths = set()
         self._pending, self._worker = set(), None
         self.scans = {}       # path -> list of entries (None = no grid)
         self.hashes = {}      # drop box -> pixel hashes, to skip the same screenshot twice
         self.completer_model = QStringListModel(sorted(
             {f'{self.db.name(i)} (#{i})' for i in self.db.items}, key=str.lower))
+        self.card_model = QStringListModel(sorted(
+            {f'{self.db.name(i)} (#{i})' for i in self.db.items if self.is_card(i)}, key=str.lower))
 
         # ── left column: drops + options ──
         self.after_box = DropBox('Loot screenshots', self.add_files)
@@ -244,6 +248,10 @@ class Window(QWidget):
         self.history_win = None
         bottom = QHBoxLayout()
         bb = QVBoxLayout(); bb.addWidget(self.save_btn); bb.addWidget(hist_btn)
+        self.add_input = ItemInput(self, self.add_extra, '＋ Add an item yourself: name or item ID, Enter')
+        self.add_input.setMinimumWidth(300)
+        self.add_input.setToolTip('For loot that is not in your screenshots. Then type how many.')
+        bb.addWidget(self.add_input)
         bottom.addLayout(bb); bottom.addStretch(); bottom.addWidget(self.total)
         mid = QVBoxLayout(); mid.addWidget(self.table, 1); mid.addLayout(bottom, 0)
         midw = QWidget(); midw.setLayout(mid)
@@ -297,7 +305,7 @@ class Window(QWidget):
     def clear(self):
         for b in (self.after_box, self.before_box): b.files = []; b.refresh(False)
         self.scans.clear(); self.manual.clear(); self.hashes.clear(); self._pending.clear()
-        self.qty_fix.clear(); self._new_paths.clear()
+        self.qty_fix.clear(); self._new_paths.clear(); self.extra.clear()
         self.status.setText(''); self.render()
 
     # ── scanning ──
@@ -338,7 +346,33 @@ class Window(QWidget):
             for e in self.scans.get(p) or []:
                 k = (p, e['cx'], e['cy'])
                 man = self.manual.get(k, {})
-                yield k, e, man.get('id') or (e['ids'][0] if e['ids'] else None), man.get('qty', e['qty'])
+                iid = man.get('id') or (e['ids'][0] if e['ids'] else None)
+                if not man.get('id') and self.card_slot(e) and self.last_card(): iid = self.last_card()
+                yield k, e, iid, man.get('qty', e['qty'])
+
+    # ── cards: every card has the same icon, so ask per slot (default: the card you named last) ──
+    def is_card(self, iid):
+        return self.db.items.get(iid, {}).get('type') == 'Card'
+
+    def card_slot(self, e):
+        return bool(e['ids']) and self.is_card(e['ids'][0])
+
+    def last_card(self):
+        i = self.settings.get('last_card')
+        return i if i in self.db.items else None
+
+    def add_extra(self, iid):
+        self.extra[iid] = self.extra.get(iid, 0) + 1
+        self.add_input.clear()
+        self.render()
+        QTimer.singleShot(0, lambda: self.edit_price_row(iid, 3))     # type how many right away
+
+    def set_card(self, keys, iid):
+        if not self.is_card(iid): return
+        for k in keys: self.manual.setdefault(k, {}).update(id=iid, card=True)
+        self.settings['last_card'] = iid
+        SETTINGS.write_text(encoding='utf-8', data=json.dumps(self.settings))
+        QTimer.singleShot(0, self.render)
 
     def totals(self, files):
         t = {}
@@ -349,6 +383,8 @@ class Window(QWidget):
     # ── output ──
     def render(self):
         after, before = self.totals(self.after_box.files), self.totals(self.before_box.files)
+        self._shot_ids = set(after)
+        for i, q in self.extra.items(): after[i] = after.get(i, 0) + q
         gained = {i: q - before.get(i, 0) for i, q in after.items() if q - before.get(i, 0) > 0}
         self._read_qty = dict(gained)
         for i, q in self.qty_fix.items():
@@ -444,12 +480,15 @@ class Window(QWidget):
         plain = QFont(self.table.font())
         if rebuild and e:
             self.cell(r, 0, rebuild).setData(Qt.ItemDataRole.DecorationRole, pixmap(view_of(e)))
+        elif rebuild:
+            self.cell(r, 0, rebuild).setData(Qt.ItemDataRole.DecorationRole, item_icon(iid, 48))
         name = self.cell(r, 1, rebuild)
         name.setText(f'{self.db.name(iid)}  #{iid}' + ('   (ignored)' if ign else ''))
         name.setForeground(grey if ign else normal)
         alts = sorted({i for _, x in sl for i in x['ids']} - {iid})
         src = e['source'] if e else None
-        if src == 'learned': how, color = 'yours', '#15803d'
+        if not sl: how, color = 'added by you', '#0ea5e9'
+        elif src == 'learned': how, color = 'yours', '#15803d'
         elif alts: how, color = f'auto · {len(alts)} look-alike' + ('s' if len(alts) > 1 else ''), '#b45309'
         else: how, color = 'auto', '#6b7280'
         m = self.cell(r, 2, rebuild); m.setText(how); m.setForeground(QColor(color))
@@ -460,7 +499,8 @@ class Window(QWidget):
             qty.setToolTip(f'You typed this. Read from the screenshot: {self._read_qty.get(iid, 0):,}. 0 = use that again.')
         else:
             qty.setForeground(normal); qty.setFont(plain)
-            qty.setToolTip('Wrong? Double-click to type the real number.')
+            qty.setToolTip('Double-click to change how many. 0 = remove.' if not sl else
+                           'Wrong? Double-click to type the real number.')
         pr = self.cell(r, 5, rebuild)
         npc_db = self.db.items[iid]['sell']
         if has_vend:
@@ -543,6 +583,11 @@ class Window(QWidget):
         text = item.text().strip()
         if item.column() == 3:
             n = int(text.replace(',', '')) if text.replace(',', '').isdigit() else None
+            if iid in self.extra and iid not in self._shot_ids:      # added by hand: 0 removes it
+                if n: self.extra[iid] = n
+                elif n == 0: self.extra.pop(iid)
+                self.qty_fix.pop(iid, None)
+                QTimer.singleShot(0, self.render); return
             if n: self.qty_fix[iid] = n
             elif n == 0: self.qty_fix.pop(iid, None)
             QTimer.singleShot(0, self.render); return
@@ -593,6 +638,8 @@ class Window(QWidget):
         alts = list(dict.fromkeys(i for _, x in sl for i in x['ids']))
         dlg = ChangeDialog(self, e, iid, alts, learned=e['source'] == 'learned')
         if not dlg.exec(): return
+        if all(self.card_slot(x) for _, x in sl) and dlg.result_id is not None and self.is_card(dlg.result_id):
+            self.set_card([k for k, _ in sl], dlg.result_id); return
         for _, x in sl: self.icons.remove_like(*x['crop'])
         for k, _ in sl: self.manual.get(k, {}).pop('id', None)
         if dlg.result_id is not None:          # remember: this icon = that item
@@ -621,6 +668,18 @@ class Window(QWidget):
             self.add_card(view_of(g[0][1]), 'Not recognised' + (f' ({len(g)} slots)' if len(g) > 1 else '')
                           + ' — server custom item?', ItemInput(self, lambda iid, g=g: self.label(g, iid)))
             n += 1
+        for k, e, iid, qty in self.entries(files):
+            if self.card_slot(e) and not self.manual.get(k, {}).get('card'):
+                box = ItemInput(self, lambda c, k=k: self.set_card([k], c), 'card name, Enter',
+                                model=self.card_model, only=self.is_card)
+                last = self.last_card()
+                if last:
+                    box.setText(f'{self.db.name(last)} (#{last})'); box.selectAll()
+                    text = (f'Card: which one? Counted as <b>{self.db.name(last)}</b> (your last card). '
+                            'Enter = yes, or type another.')
+                else:
+                    text = 'Card: which one? (all cards share this picture)'
+                self.add_card(view_of(e), text, box); n += 1
         for k, e, iid, qty in self.entries(files):
             if iid and not qty.isdigit():
                 box = QLineEdit(); box.setPlaceholderText('real quantity, Enter')
