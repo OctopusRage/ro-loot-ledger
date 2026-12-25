@@ -5,7 +5,7 @@ from pathlib import Path
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor, QFont, QPixmap
 from PyQt6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QHeaderView, QInputDialog,
+    QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QHeaderView, QInputDialog,
     QLabel, QLineEdit, QMessageBox, QPushButton, QRadioButton, QSplitter, QTableWidget, QTableWidgetItem,
     QVBoxLayout, QWidget)
 
@@ -15,6 +15,7 @@ from ui_common import HeaderSort, item_icon
 RUNS_DIR = rc.DATA / 'runs'
 RIGHT = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
 GREEN, RED, GREY = QColor('#16a34a'), QColor('#dc2626'), QColor('#6b7280')
+ALL, NONE = '\x00all', '\x00none'       # category filter values (real categories are plain text)
 
 
 # ───────────────────────────── storage ─────────────────────────────
@@ -38,7 +39,7 @@ def fmt_duration(minutes):
 def per_hour(total, minutes):
     return int(total * 60 / minutes) if minutes else None
 
-def save_run(db, res, name, duration_min, notes):
+def save_run(db, res, name, duration_min, notes, category=''):
     """Write runs/<id>/run.json and copy the screenshots next to it."""
     rid = time.strftime('%Y%m%d_%H%M%S')
     d = RUNS_DIR / rid
@@ -59,6 +60,7 @@ def save_run(db, res, name, duration_min, notes):
         'saved': time.strftime('%Y-%m-%d %H:%M'),
         'duration_min': duration_min,
         'notes': notes,
+        'category': category,
         'overcharge_lv': res['overcharge_lv'], 'overcharge_pct': pct,
         'items': [{'id': i, 'name': db.name(i), 'qty': q, 'mode': db.mode(i),
                    'price': db.price(i), 'price_oc': db.price_oc(i, pct)} for i, q in res['rows']],
@@ -76,6 +78,36 @@ def load_runs():
         except Exception: pass
     runs.sort(key=lambda r: r['id'], reverse=True)      # newest first
     return runs
+
+def categories(runs=None):
+    """Every category used so far, most used first."""
+    n = {}
+    for r in runs if runs is not None else load_runs():
+        c = r.get('category') or ''
+        if c: n[c] = n.get(c, 0) + 1
+    return sorted(n, key=lambda c: (-n[c], c.lower()))
+
+def in_category(run, cat):
+    if cat in (None, ALL): return True
+    if cat == NONE: return not run.get('category')
+    return (run.get('category') or '').lower() == cat.lower()
+
+def category_combo(runs, current=ALL):
+    """'Show:' filter: All runs / each category (with count) / No category."""
+    cb = QComboBox()
+    fill_category_combo(cb, runs, current)
+    return cb
+
+def fill_category_combo(cb, runs, current):
+    cb.blockSignals(True); cb.clear()
+    cb.addItem(f'All runs ({len(runs)})', ALL)
+    for c in categories(runs):
+        cb.addItem(f'{c} ({sum(1 for r in runs if in_category(r, c))})', c)
+    nn = sum(1 for r in runs if not r.get('category'))
+    if nn and cb.count() > 1: cb.addItem(f'No category ({nn})', NONE)
+    i = cb.findData(current)
+    cb.setCurrentIndex(i if i >= 0 else 0)
+    cb.blockSignals(False)
 
 def write_run(run):
     (RUNS_DIR / run['id'] / 'run.json').write_text(encoding='utf-8', data=json.dumps(run, indent=1))
@@ -95,7 +127,7 @@ def valued(run, db, current, pct_now):
 # ───────────────────────────── save dialog ─────────────────────────────
 
 class SaveRunDialog(QDialog):
-    def __init__(self, parent, total, clear_default=True):
+    def __init__(self, parent, total, clear_default=True, category=''):
         super().__init__(parent)
         self.setWindowTitle('Save run')
         lay = QFormLayout(self)
@@ -103,7 +135,12 @@ class SaveRunDialog(QDialog):
         self._name = QLineEdit(); self._name.setPlaceholderText(time.strftime('%Y-%m-%d %H:%M') + '  (default)')
         self._dur = QLineEdit(); self._dur.setPlaceholderText('optional: 45, 1:30, 1h30 → shows zeny/hour')
         self._notes = QLineEdit(); self._notes.setPlaceholderText('optional: map, party, buffs…')
+        self._cat = QComboBox(); self._cat.setEditable(True)
+        self._cat.addItems([''] + categories())
+        self._cat.lineEdit().setPlaceholderText('optional: Endless Tower, Dungeon… (pick or type new)')
+        self._cat.setCurrentText(category or '')
         lay.addRow('Name', self._name)
+        lay.addRow('Category', self._cat)
         lay.addRow('Duration', self._dur)
         lay.addRow('Notes', self._notes)
         self._clear = QCheckBox('Start a new run after saving (clear the screenshots)')
@@ -123,6 +160,10 @@ class SaveRunDialog(QDialog):
     def name(self): return self._name.text().strip()
     def duration_min(self): return parse_duration(self._dur.text())
     def notes(self): return self._notes.text().strip()
+    def category(self):
+        c = ' '.join(self._cat.currentText().split())
+        same = [x for x in categories() if x.lower() == c.lower()]      # keep the existing spelling
+        return same[0] if same else c
     def clear_after(self): return self._clear.isChecked()
 
 
@@ -146,7 +187,7 @@ def signed(n, pct=None):
 
 
 class HistoryWindow(QWidget):
-    COLS = ['Date', 'Name', 'Time', 'Loot qty', 'NPC', 'Vend', 'Total (z)', 'Zeny / hour', 'Notes']
+    COLS = ['Date', 'Name', 'Category', 'Time', 'Loot qty', 'NPC', 'Vend', 'Total (z)', 'Zeny / hour', 'Notes']
 
     def __init__(self, db, pct_now):
         super().__init__(None, Qt.WindowType.Window)
@@ -156,6 +197,11 @@ class HistoryWindow(QWidget):
         lay = QVBoxLayout(self)
 
         top = QHBoxLayout()
+        top.addWidget(QLabel('<b>Show</b>'))
+        self.cat = category_combo([]); self.cat.setMinimumWidth(200)
+        self.cat.setToolTip('All runs, or only the runs of one category (set it when saving, or with "Set category…")')
+        self.cat.currentIndexChanged.connect(self.refresh)
+        top.addWidget(self.cat); top.addSpacing(16)
         top.addWidget(QLabel('Select one run to see its loot, or <b>two runs</b> (Ctrl+click) to compare.'))
         top.addStretch()
         top.addWidget(QLabel('Value with:'))
@@ -173,13 +219,14 @@ class HistoryWindow(QWidget):
         self.runs.verticalHeader().setVisible(False)
         hh = self.runs.horizontalHeader()
         for c in range(len(self.COLS)): hh.setSectionResizeMode(c, QHeaderView.ResizeMode.ResizeToContents)
-        hh.setSectionResizeMode(8, QHeaderView.ResizeMode.Stretch)
+        hh.setSectionResizeMode(9, QHeaderView.ResizeMode.Stretch)
         self.runs.itemSelectionChanged.connect(self.show_selection)
         self.runs.cellDoubleClicked.connect(lambda r, c: self.rename())
-        self.sorter = HeaderSort(self.runs, self.refresh, text_cols=(1, 8))
+        self.sorter = HeaderSort(self.runs, self.refresh, text_cols=(1, 2, 9))
 
         btns = QHBoxLayout()
-        for text, fn in (('Rename / edit…', self.rename), ('Open screenshots', self.open_folder), ('Delete', self.delete)):
+        for text, fn in (('Rename / edit…', self.rename), ('Set category…', self.set_category),
+                         ('Open screenshots', self.open_folder), ('Delete', self.delete)):
             b = QPushButton(text); b.clicked.connect(fn); btns.addWidget(b)
         btns.addStretch()
         self.best = QLabel(); self.best.setStyleSheet('color:#6b7280'); btns.addWidget(self.best)
@@ -204,7 +251,12 @@ class HistoryWindow(QWidget):
     # ── runs list ──
     def reload(self):
         self.data = load_runs()
+        fill_category_combo(self.cat, self.data, self.cat.currentData() or ALL)
         self.refresh()
+
+    def show_category(self, cat):
+        i = self.cat.findData(cat)
+        if i >= 0: self.cat.setCurrentIndex(i)
 
     def value(self, run):
         return valued(run, self.db, self.today.isChecked(), self.pct_now())
@@ -213,14 +265,17 @@ class HistoryWindow(QWidget):
         sel = {self.data_view[r.row()]['id'] for r in self.runs.selectionModel().selectedRows()} \
             if getattr(self, 'data_view', None) else set()
         rows = []
+        cat = self.cat.currentData() or ALL
         for run in self.data:
+            if not in_category(run, cat): continue
             items, total = self.value(run)
             rows.append((run, items, total))
         rows = self.sorter.apply(rows, {
-            0: lambda x: x[0]['id'], 1: lambda x: x[0]['name'].lower(), 2: lambda x: x[0].get('duration_min') or 0,
-            3: lambda x: len(x[1]), 4: lambda x: x[0]['totals']['npc'], 5: lambda x: x[0]['totals']['vend'],
-            6: lambda x: x[2], 7: lambda x: per_hour(x[2], x[0].get('duration_min')) or 0,
-            8: lambda x: x[0].get('notes', '').lower()})
+            0: lambda x: x[0]['id'], 1: lambda x: x[0]['name'].lower(), 2: lambda x: (x[0].get('category') or '~').lower(),
+            3: lambda x: x[0].get('duration_min') or 0,
+            4: lambda x: len(x[1]), 5: lambda x: x[0]['totals']['npc'], 6: lambda x: x[0]['totals']['vend'],
+            7: lambda x: x[2], 8: lambda x: per_hour(x[2], x[0].get('duration_min')) or 0,
+            9: lambda x: x[0].get('notes', '').lower()})
         self.data_view = [r[0] for r in rows]
         self.runs.blockSignals(True)
         self.runs.clearSelection()
@@ -229,25 +284,29 @@ class HistoryWindow(QWidget):
         best_ph = max((per_hour(t, r.get('duration_min')) or 0 for r, _, t in rows), default=0)
         for i, (run, items, total) in enumerate(rows):
             ph = per_hour(total, run.get('duration_min'))
-            cells = [item(run['saved'], color=GREY), item(run['name'], bold=True), item(fmt_duration(run.get('duration_min')), RIGHT),
+            cells = [item(run['saved'], color=GREY), item(run['name'], bold=True),
+                     item(run.get('category') or '—', color=None if run.get('category') else GREY),
+                     item(fmt_duration(run.get('duration_min')), RIGHT),
                      item(f'{sum(q for q, _ in items.values()):,}', RIGHT),
                      item(f'{run["totals"]["npc"]:,}', RIGHT), item(f'{run["totals"]["vend"]:,}', RIGHT),
                      item(f'{total:,}', RIGHT, GREEN if total == best_total and len(rows) > 1 else None, True),
                      item(f'{ph:,}' if ph else '—', RIGHT, GREEN if ph and ph == best_ph and len(rows) > 1 else None),
                      item(run.get('notes', ''), color=GREY)]
             if self.today.isChecked():
-                cells[4] = item('', RIGHT); cells[5] = item('', RIGHT)
+                cells[5] = item('', RIGHT); cells[6] = item('', RIGHT)
             for c, it in enumerate(cells): self.runs.setItem(i, c, it)
             if run['id'] in sel:
                 sm = self.runs.selectionModel()
                 sm.select(self.runs.model().index(i, 0), sm.SelectionFlag.Select | sm.SelectionFlag.Rows)
         self.runs.blockSignals(False)
-        for c in (4, 5): self.runs.setColumnHidden(c, self.today.isChecked())
+        for c in (5, 6): self.runs.setColumnHidden(c, self.today.isChecked())
+        self.runs.setColumnHidden(2, cat not in (ALL, NONE) or not categories(self.data))
         self.best.setText(f'{len(rows)} run(s)' + (f' · best total {best_total:,} z' if rows else '')
                           + (f' · best {best_ph:,} z/h' if best_ph else ''))
         self.show_selection()
 
     def select_run(self, rid):
+        if not any(r['id'] == rid for r in self.data_view): self.show_category(ALL)   # filtered out: show all
         for i, run in enumerate(self.data_view):
             if run['id'] == rid:
                 self.runs.clearSelection(); self.runs.selectRow(i); self.runs.scrollToItem(self.runs.item(i, 0))
@@ -353,11 +412,27 @@ class HistoryWindow(QWidget):
         dlg = SaveRunDialog(self, self.value(run)[1]); dlg.setWindowTitle('Edit run'); dlg._clear.hide()
         dlg._name.setText(run['name']); dlg._dur.setText(fmt_duration(run.get('duration_min')).replace(' ', ''))
         dlg._notes.setText(run.get('notes', ''))
+        dlg._cat.setCurrentText(run.get('category') or '')
         if not dlg.exec(): return
         run['name'] = dlg.name() or run['name']
+        run['category'] = dlg.category()
         run['duration_min'] = dlg.duration_min()
         run['notes'] = dlg.notes()
-        write_run(run); self.refresh(); self.changed()
+        write_run(run); self.reload(); self.changed()
+
+    def set_category(self):
+        sel = self.selected()
+        if not sel: return
+        cats = [''] + categories(self.data)
+        cur = sel[0].get('category') or ''
+        c, ok = QInputDialog.getItem(self, 'Set category', f'Category for {len(sel)} run(s)\n'
+                                     '(pick one, type a new one, or leave empty for none):',
+                                     cats, cats.index(cur) if cur in cats else 0, True)
+        if not ok: return
+        c = ' '.join(c.split())
+        same = [x for x in cats if x and x.lower() == c.lower()]
+        for r in sel: r['category'] = same[0] if same else c; write_run(r)
+        self.reload(); self.changed()
 
     def delete(self):
         sel = self.selected()
@@ -378,15 +453,21 @@ class RecentRuns(QWidget):
     """Small panel: last runs, change vs the run before, and how the current loot compares."""
     SHOW = 8
 
-    def __init__(self, on_open):
+    def __init__(self, on_open, category=ALL, on_category=lambda c: None):
         super().__init__()
-        self.on_open = on_open
+        self.on_open, self.on_category = on_open, on_category
         lay = QVBoxLayout(self); lay.setContentsMargins(0, 0, 0, 0)
         head = QHBoxLayout()
-        head.addWidget(QLabel('<b>Recent runs</b>')); head.addStretch()
+        head.addWidget(QLabel('<b>Recent runs</b>'))
+        self.cat = category_combo([], category)
+        self.cat.setToolTip('Compare with all runs, or only with one category (e.g. the map you farm now).\n'
+                            'New runs are saved in this category by default.')
+        self.cat.currentIndexChanged.connect(self._cat_changed)
+        head.addWidget(self.cat, 1)
         more = QPushButton('All runs…'); more.setFlat(True); more.clicked.connect(lambda: on_open(None))
         head.addWidget(more)
         lay.addLayout(head)
+        self._want = category
         self.now = QLabel(); self.now.setTextFormat(Qt.TextFormat.RichText); self.now.setWordWrap(True)
         lay.addWidget(self.now)
         self.table = QTableWidget(0, 3)
@@ -403,8 +484,21 @@ class RecentRuns(QWidget):
         self.ids, self.runs = [], []
         self.reload()
 
+    def category(self):
+        c = self.cat.currentData()
+        return c if c not in (None, ALL, NONE) else ''
+
+    def _cat_changed(self):
+        self._want = self.cat.currentData() or ALL
+        self.on_category(self._want)
+        self.reload(self._current)
+
     def reload(self, current_total=None):
-        self.runs = load_runs()
+        self._current = current_total
+        everything = load_runs()
+        fill_category_combo(self.cat, everything, self._want)
+        self.cat.setVisible(self.cat.count() > 1)
+        self.runs = [r for r in everything if in_category(r, self.cat.currentData())]
         shown = self.runs[:self.SHOW]
         self.ids = [r['id'] for r in shown]
         self.table.setRowCount(len(shown))
@@ -427,6 +521,7 @@ class RecentRuns(QWidget):
         self.set_current(current_total)
 
     def set_current(self, total):
+        self._current = total
         if not self.runs:
             self.now.setText('<span style="color:#6b7280">No saved runs yet. Use "Save run…" after a run.</span>'); return
         if not total:

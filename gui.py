@@ -264,7 +264,8 @@ class Window(QWidget):
         right = QVBoxLayout(); right.setContentsMargins(0, 0, 0, 0)
         right.addWidget(self.todo_title); right.addWidget(scroll)
         needw = QWidget(); needw.setLayout(right)
-        self.recent = history.RecentRuns(self.open_history)
+        self.recent = history.RecentRuns(self.open_history, self.settings.get('recent_category', history.ALL),
+                                         self.recent_category_changed)
         rightw = QSplitter(Qt.Orientation.Vertical); rightw.addWidget(needw); rightw.addWidget(self.recent)
         rightw.setSizes([330, 330])
 
@@ -608,12 +609,17 @@ class Window(QWidget):
             self.db.set_npc(iid, val)
         QTimer.singleShot(0, self.render)
 
+    def recent_category_changed(self, cat):
+        self.settings['recent_category'] = cat
+        SETTINGS.write_text(encoding='utf-8', data=json.dumps(self.settings))
+
     def save_run(self):
         res = getattr(self, 'last_result', None)
         if not res or not res['rows']: return
-        dlg = history.SaveRunDialog(self, res['totals']['total'], self.settings.get('clear_after_save', True))
+        dlg = history.SaveRunDialog(self, res['totals']['total'], self.settings.get('clear_after_save', True),
+                                    self.recent.category())
         if not dlg.exec(): return
-        run = history.save_run(self.db, res, dlg.name(), dlg.duration_min(), dlg.notes())
+        run = history.save_run(self.db, res, dlg.name(), dlg.duration_min(), dlg.notes(), dlg.category())
         self.settings['clear_after_save'] = dlg.clear_after(); SETTINGS.write_text(encoding='utf-8', data=json.dumps(self.settings))
         if dlg.clear_after(): self.clear()
         self.status.setText(f'Saved run "{run["name"]}" ({run["totals"]["total"]:,} z).'
@@ -628,6 +634,7 @@ class Window(QWidget):
                                                                   if self.last_result['rows'] else None)
         self.history_win.reload(); self.history_win.show(); self.history_win.raise_(); self.history_win.activateWindow()
         if run_id: self.history_win.select_run(run_id)
+        else: self.history_win.show_category(history.ALL)
 
     def open_prices(self):
         if self.prices_win is None: self.prices_win = PricesWindow(self)

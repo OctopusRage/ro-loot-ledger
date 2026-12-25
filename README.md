@@ -63,6 +63,10 @@ All your prices in one list, no screenshot needed: add any item, switch NPC/VEND
 - **Recent runs** panel: last runs with ▲/▼ vs the run before; how the loot on screen compares to last/avg/best.
 - **Run history**: one run = its loot; Ctrl+click two runs = side-by-side compare. "Value with today's prices"
   compares loot only, not price changes.
+- **Categories** (optional): give a run a category when saving (Endless Tower, Dungeon, a map…): pick one you used
+  before or type a new one. Run history → **Show**: all runs or one category; **Set category…** for older runs
+  (select several at once). The Recent runs panel can follow one category too, so "vs last/avg/best" compares
+  the same kind of run, and new runs are saved in it by default.
 
 ## Prices
 
